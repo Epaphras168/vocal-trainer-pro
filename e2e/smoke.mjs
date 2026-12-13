@@ -165,6 +165,8 @@ await test('sour note: ten rounds of finding the out-of-tune note, then a result
       p.exponentialRampToValueAtTime = (v, t) => (rec.events.push(['ramp', v, t]), ramp(v, t));
       const d = Object.getOwnPropertyDescriptor(AudioParam.prototype, 'value');
       Object.defineProperty(p, 'value', { get: () => d.get.call(p), set: (v) => ((rec.init = v), d.set.call(p, v)) });
+      const begin = o.start.bind(o);
+      o.start = (when) => ((rec.when = when), begin(when));
       window.__osc.push(rec);
       return o;
     };
@@ -194,21 +196,30 @@ await test('sour note: ten rounds of finding the out-of-tune note, then a result
     assert.equal(await page.locator('.scope__lane[data-state]').count(), 0, 'no lane is marked before answering');
     assert.equal(await page.locator('.scope__cents').count(), 0, 'no cents label before answering');
     const levelCents = round === 1 ? Number(/(\d+) cents off/.exec(await body(page))?.[1]) : 0;
-    if (round === 1) await page.evaluate(() => (window.__osc.length = 0)); // forget the first listen; keep what the answer plays
+    if (round === 1) {
+      // The notes play ONE AFTER ANOTHER, low to high: three separate start times, each after the last, rising in pitch.
+      const listened = await page.evaluate(() => window.__osc.filter((o) => o.when !== undefined).map((o) => ({ when: o.when, hz: o.init ?? o.events[0]?.[1] })));
+      const groups = [...new Set(listened.map((o) => o.when.toFixed(3)))].map(Number).sort((a, b) => a - b);
+      assert.equal(groups.length, 3, `three notes, each starting separately (starts: ${groups.join(', ')})`);
+      assert.ok(groups[1] - groups[0] >= 1.1 && groups[2] - groups[1] >= 1.1, `each note waits for the one before (gaps ${groups[1] - groups[0]}, ${groups[2] - groups[1]})`);
+      const lowest = groups.map((w) => Math.min(...listened.filter((o) => o.when.toFixed(3) === w.toFixed(3)).map((o) => o.hz)));
+      assert.ok(lowest[0] < lowest[1] && lowest[1] < lowest[2], `low to high (${lowest.map(Math.round).join(', ')} Hz)`);
+      await page.evaluate(() => (window.__osc.length = 0)); // forget the first listen; keep what the answer plays
+    }
     await page.locator('.scope__lane').nth(round % 3).click();
     // The answer is explained, with the cents, and the sour note is marked.
     await waitForText(page, /(Yes!|Not quite\.) The (low|middle|high) note was \d+ cents (flat|sharp)/, 4000);
     assert.equal(await page.locator('.scope__lane[data-state="off"], .scope__lane[data-state="fixed"]').count(), 1, 'exactly one lane is marked');
     if (round === 1) {
-      // The lesson: the sour note is tuned into place (the label counts down to "In tune"), then the real chord plays.
+      // The lesson: the sour note is tuned into place (the label counts down to "In tune"), then the real notes play one by one.
       // The last message stays on screen, so wait for that; the earlier ones are checked from the recording.
       await waitForText(page, /That is how it should sound/, 25000);
       const seen = await page.evaluate(() => window.__seen);
       const lines = seen.filter((x) => x[0] === 'line').map((x) => x[1]);
       const at = (re) => lines.findIndex((l) => re.test(l));
       assert.ok(at(/Tuning the (low|middle|high) note (up|down)/) >= 0, `a "Tuning the ... note" message was shown (saw: ${lines.join(' | ')})`);
-      assert.ok(at(/Now the real chord/) > at(/Tuning the/), 'then "Now the real chord"');
-      assert.ok(at(/That is how it should sound/) > at(/Now the real chord/), 'then "That is how it should sound"');
+      assert.ok(at(/Now the real notes/) > at(/Tuning the/), 'then "Now the real notes"');
+      assert.ok(at(/That is how it should sound/) > at(/Now the real notes/), 'then "That is how it should sound"');
       const labels = seen.filter((x) => x[0] === 'label').map((x) => x[1]);
       assert.ok(labels.some((l) => /In tune/.test(l)), `the label ended on "In tune" (saw: ${labels.join(' | ')})`);
       assert.match(labels[0], /^\d+¢ (sharp|flat)$/, 'the label started with how far off it was');
@@ -231,11 +242,14 @@ await test('sour note: ten rounds of finding the out-of-tune note, then a result
       // Sharp notes are brought down, flat ones up.
       const sharp = /note was \d+ cents sharp/.test(await body(page));
       assert.equal(centsOff > 0, sharp, `a ${sharp ? 'sharp' : 'flat'} note must start ${sharp ? 'above' : 'below'} the true pitch`);
-      // Then the real chord plays: later notes, none moving, with the off note's note on its true pitch.
+      // Then the real notes play: later oscillators, none moving, with the corrected note on its true pitch.
       const lastGlide = osc.map((o, i) => (o.events.some((e) => e[0] === 'ramp') ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
       const real = osc.slice(lastGlide + 1).filter((o) => !o.events.some((e) => e[0] === 'ramp'));
-      assert.ok(real.length >= 12, 'the real chord (3 notes x 4 partials) plays after the glide');
-      assert.ok(real.some((o) => Math.abs(o.init / trueHz - 1) < 1e-4), 'the real chord has the corrected note on its true pitch');
+      assert.ok(real.length >= 12, 'the real notes (3 notes x 4 partials) play after the glide');
+      const realStarts = [...new Set(real.map((o) => o.when.toFixed(3)))].map(Number).sort((a, b) => a - b);
+      assert.equal(realStarts.length, 3, 'the real notes also play one after another');
+      assert.ok(realStarts[1] - realStarts[0] >= 1.1 && realStarts[2] - realStarts[1] >= 1.1, 'each real note waits for the one before');
+      assert.ok(real.some((o) => Math.abs(o.init / trueHz - 1) < 1e-4), 'the real notes include the corrected note on its true pitch');
       // The other notes never move: constant pitch, no ramps.
       const steady = osc.filter((o) => !o.events.some((e) => e[0] === 'ramp'));
       assert.ok(steady.length >= 8, 'the other notes just sit still');

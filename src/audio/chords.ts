@@ -159,3 +159,23 @@ export function centsAt(cents: number, elapsed: number): number {
   const done = Math.min(1, Math.max(0, (elapsed - TUNE_HOLD) / slide));
   return cents * (1 - done) + 0; // + 0 turns -0 into 0
 }
+
+// ---- How the notes are played: one after another, low to high ----
+
+/** Each note sounds for this long, then a breath of silence before the next. */
+export const NOTE_SEC = 1.1;
+export const NOTE_GAP = 0.12;
+
+/** Seconds from the start to when each note begins. */
+export const noteStarts = (count: number): number[] => Array.from({ length: count }, (_, i) => i * (NOTE_SEC + NOTE_GAP));
+
+/** How long the whole run of notes lasts. */
+export const sequenceLength = (count: number): number => count * NOTE_SEC + (count - 1) * NOTE_GAP;
+
+/** Which note is sounding `elapsed` seconds in (null in the gaps and outside the run). Drives which wave lights up. */
+export function activeAt(count: number, elapsed: number): number | null {
+  if (elapsed < 0) return null;
+  const i = Math.floor(elapsed / (NOTE_SEC + NOTE_GAP));
+  if (i >= count) return null;
+  return elapsed - i * (NOTE_SEC + NOTE_GAP) <= NOTE_SEC ? i : null;
+}

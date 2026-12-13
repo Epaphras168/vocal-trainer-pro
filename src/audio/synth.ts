@@ -251,25 +251,35 @@ export function playChord(midis: number[], dur = 2.4, opts: PlayOptions = {}): P
 }
 
 /**
- * The chord with one note that starts out of tune and is slid, steadily, into
- * place. The other notes never move. `at` is the AudioContext time the chord
- * begins, so a display can follow the glide exactly.
+ * Play notes one after another, each sounding for `noteSec` with `gapSec` of
+ * silence between. `at` is the AudioContext time the first note begins.
+ */
+export function playNotes(midis: number[], timing: { noteSec: number; gapSec: number }, opts: PlayOptions = {}): { at: number; done: Promise<void> } {
+  const { ctx: c, out } = audio();
+  const start = c.currentTime + 0.06;
+  let end = start;
+  midis.forEach((m, i) => {
+    end = Math.max(end, padNote(c, out, m, start + i * (timing.noteSec + timing.gapSec), timing.noteSec, opts.vel ?? 0.32));
+  });
+  if (opts.muteMic !== false) suppressMicUntil(end);
+  return { at: start, done: new Promise((resolve) => setTimeout(resolve, (end - c.currentTime) * 1000)) };
+}
+
+/**
+ * One note that starts out of tune and is slid, steadily, into place: held
+ * where it was for `holdSec`, then moved to the true pitch over `slideSec`, then
+ * held there for `tailSec`. `at` is the AudioContext time it begins, so a
+ * display can follow the glide exactly.
  */
 export function playTuningIn(
-  midis: number[],
-  off: number,
+  midi: number,
   fromCents: number,
   timing: { holdSec: number; slideSec: number; tailSec: number },
 ): { at: number; done: Promise<void> } {
   const { ctx: c, out } = audio();
   const start = c.currentTime + 0.06;
   const dur = timing.holdSec + timing.slideSec + timing.tailSec;
-  const vel = 0.5 / Math.sqrt(midis.length);
-  let end = start;
-  midis.forEach((m, i) => {
-    const glide = i === off ? { fromCents, holdSec: timing.holdSec, slideSec: timing.slideSec } : undefined;
-    end = Math.max(end, padNote(c, out, m, start, dur, vel, glide));
-  });
+  const end = padNote(c, out, midi, start, dur, 0.32, { fromCents, holdSec: timing.holdSec, slideSec: timing.slideSec });
   suppressMicUntil(end);
   return { at: start, done: new Promise((resolve) => setTimeout(resolve, (end - c.currentTime) * 1000)) };
 }

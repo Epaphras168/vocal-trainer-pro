@@ -19,7 +19,8 @@ export interface ScopeNote {
 
 interface Props {
   notes: ScopeNote[];
-  playing: boolean;
+  /** Which note is sounding right now (from the audio clock), or null in the gaps. Timing only; says nothing about pitch. */
+  active: number | null;
   /** Set only once the singer has answered. `cents` is signed (negative = flat) and counts down to 0 as the note is tuned. Used for the label, never to draw the wave. */
   reveal: { index: number; cents: number } | null;
   picked: number | null;
@@ -35,11 +36,11 @@ function read(el: HTMLElement) {
   return { colors: LANE_COLORS.map(v) };
 }
 
-export function ChordScope({ notes, playing, reveal, picked, onPick, disabled = false }: Props) {
+export function ChordScope({ notes, active, reveal, picked, onPick, disabled = false }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const live = useRef({ notes, playing, reveal });
-  live.current = { notes, playing, reveal };
+  const live = useRef({ notes, active, reveal });
+  live.current = { notes, active, reveal };
 
   useEffect(() => {
     const cv = canvas.current!;
@@ -51,8 +52,8 @@ export function ChordScope({ notes, playing, reveal, picked, onPick, disabled = 
     let h = 0;
     let raf = 0;
     let frame = 0;
-    // Smoothly following the sound: 0 silent, 1 full.
-    let level = 0;
+    // Smoothly following the sound, per lane: 0 silent, 1 full.
+    const levels: number[] = [];
     const t0 = performance.now();
 
     const resize = () => {
@@ -72,9 +73,8 @@ export function ChordScope({ notes, playing, reveal, picked, onPick, disabled = 
     const draw = () => {
       raf = requestAnimationFrame(draw);
       if (++frame % 90 === 0) colors = read(box);
-      const { notes: ns, playing: on, reveal: rv } = live.current;
+      const { notes: ns, active: now, reveal: rv } = live.current;
       const t = reduce ? 0 : (performance.now() - t0) / 1000;
-      level += ((on ? 1 : rv ? 0.45 : 0.14) - level) * 0.12;
       g.clearRect(0, 0, w, h);
       const lane = h / ns.length;
       const base = midiToFreq(ns[0].midi);
@@ -82,7 +82,10 @@ export function ChordScope({ notes, playing, reveal, picked, onPick, disabled = 
         const cy = lane * (i + 0.5);
         const color = colors.colors[i % colors.colors.length];
         const cycles = 3 * (midiToFreq(n.midi) / base);
-        const amp = lane * 0.3 * (0.35 + 0.65 * level) * (on && !reduce ? 0.8 + 0.2 * Math.sin(t * 5 + i * 1.7) : 1);
+        // The lane of the note that is sounding swells; the others rest. (Timing only: it never depends on which note is out of tune.)
+        const on = now === i;
+        levels[i] = (levels[i] ?? 0.14) + ((on ? 1 : rv ? 0.3 : 0.14) - (levels[i] ?? 0.14)) * 0.14;
+        const amp = lane * 0.3 * (0.35 + 0.65 * levels[i]) * (on && !reduce ? 0.85 + 0.15 * Math.sin(t * 5 + i * 1.7) : 1);
         // Same wave for every lane; only the answer, once given, dims the wrong lanes.
         g.beginPath();
         for (let x = 0; x <= w; x += 3) {
