@@ -71,6 +71,7 @@ export function mergeProgress(local: Progress, remote: Progress | null): Progres
     rangeHistory,
     range: latestRange ? { low: latestRange.low, high: latestRange.high } : (local.range ?? remote.range ?? null),
     gameBest: Math.max(local.gameBest ?? 0, remote.gameBest ?? 0),
+    tuneLevel: Math.max(local.tuneLevel ?? 0, remote.tuneLevel ?? 0),
     ownedAccents: [...new Set([...(local.ownedAccents ?? []), ...(remote.ownedAccents ?? [])])],
     questsClaimed: { ...remote.questsClaimed, ...local.questsClaimed },
   };

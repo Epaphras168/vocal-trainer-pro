@@ -149,6 +149,27 @@ await test('a crash shows the friendly screen, not a blank page', async () => {
   await browser.close();
 });
 
+await test('sour note: ten rounds of finding the out-of-tune note, then a result', async () => {
+  const { browser, page, problems, base } = await session('quiet');
+  await page.goto(`${base}/practice/sour`);
+  await waitForText(page, /Major chords/, 8000);
+  assert.match(await body(page), /Opens when you catch a note 18 cents off/, 'harder chords start locked');
+  await page.getByRole('button', { name: /^start$/i }).click();
+  for (let round = 1; round <= 10; round++) {
+    await page.waitForFunction(() => document.querySelector('.scope__lane') && !document.querySelector('.scope__lane')?.hasAttribute('disabled'), null, { timeout: 8000 });
+    assert.equal(await page.locator('.scope__lane').count(), 3, 'three notes in a major chord');
+    await page.locator('.scope__lane').nth(round % 3).click();
+    // The answer is explained, with the cents, and the sour note is marked.
+    await waitForText(page, /(Yes!|Not quite\.) The (low|middle|high) note was \d+ cents (flat|sharp)/, 4000);
+    assert.equal(await page.locator('.scope__lane[data-state="off"]').count(), 1, 'exactly one lane is marked off');
+    await page.getByRole('button', { name: /^(next|see my result)/i }).click();
+  }
+  await waitForText(page, /Sharpest catch/, 8000);
+  assert.match(await body(page), /of 10 caught/);
+  await browser.close();
+  assert.deepEqual(problems, []);
+});
+
 await test('friends: one click copies the invite link and says so, even without the clipboard API', async () => {
   const { browser, page, base } = await session('quiet', { base: mock, clipboard: true });
   await page.goto(`${base}/friends`);

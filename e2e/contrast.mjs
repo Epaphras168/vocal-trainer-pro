@@ -77,7 +77,7 @@ function audit() {
   return out;
 }
 
-const pages = ['/home', '/path', '/practice', '/profile', '/friends', '/shop', '/privacy', '/lesson/pitch-1', '/lesson/sustain-4'];
+const pages = ['/practice/sour', '/practice/sour?play', '/home', '/path', '/practice', '/profile', '/friends', '/shop', '/privacy', '/lesson/pitch-1', '/lesson/sustain-4'];
 let bad = 0;
 for (const theme of ['light', 'dark']) {
   for (const accent of ['ember', 'lagoon', 'orchid', 'citrus']) {
@@ -92,6 +92,12 @@ for (const theme of ['light', 'dark']) {
     const page = await ctx.newPage();
     for (const path of pages) {
       await page.goto(mock.url + path);
+      if (path.endsWith('?play')) {
+        // Get into a round and answer, so the answer colours are checked too.
+        await page.getByRole('button', { name: /^start$/i }).click();
+        await page.waitForSelector('.scope__lane:not([disabled])', { timeout: 8000 });
+        await page.locator('.scope__lane').first().click();
+      }
       await page.waitForLoadState('networkidle');
       await page.waitForTimeout(700);
       await page.evaluate(() => { window.__checked = 0; window.__skipped = 0; });

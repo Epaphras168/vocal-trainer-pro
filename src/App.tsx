@@ -24,6 +24,7 @@ const PitchGame = lazy(() => import('./pages/practice/PitchGame').then((m) => ({
 const Warmup = lazy(() => import('./pages/practice/Warmup').then((m) => ({ default: m.Warmup })));
 const FreeSing = lazy(() => import('./pages/practice/FreeSing').then((m) => ({ default: m.FreeSing })));
 const EarGym = lazy(() => import('./pages/practice/EarGym').then((m) => ({ default: m.EarGym })));
+const SourNote = lazy(() => import('./pages/practice/SourNote').then((m) => ({ default: m.SourNote })));
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -82,6 +83,7 @@ export function App() {
             <Route path="/practice/warmup" element={<Warmup />} />
             <Route path="/practice/free" element={<FreeSing />} />
             <Route path="/practice/ear" element={<EarGym />} />
+            <Route path="/practice/sour" element={<SourNote />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

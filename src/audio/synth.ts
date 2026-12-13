@@ -163,6 +163,52 @@ export function playDrone(midis: number[], dur: number, opts: PlayOptions = {}):
   );
 }
 
+// A steady, organ-like tone for chords. Unlike the piano it doesn't die away, and
+// it carries a few overtones, because the slow "wah-wah" beating between one
+// note's overtones and its neighbours' is exactly what gives a slightly
+// out-of-tune note away.
+function padNote(c: AudioContext, out: AudioNode, midi: number, start: number, dur: number, vel: number): number {
+  const f = midiToFreq(midi);
+  const g = c.createGain();
+  g.gain.setValueAtTime(0.0001, start);
+  g.gain.exponentialRampToValueAtTime(vel, start + 0.04);
+  g.gain.setValueAtTime(vel, start + Math.max(0.05, dur - 0.22));
+  g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+  for (const [mult, amp] of [
+    [1, 1],
+    [2, 0.38],
+    [3, 0.2],
+    [4, 0.08],
+  ]) {
+    const o = c.createOscillator();
+    const og = c.createGain();
+    o.type = 'sine';
+    o.frequency.value = f * mult;
+    og.gain.value = amp;
+    o.connect(og).connect(g);
+    o.start(start);
+    o.stop(start + dur + 0.05);
+  }
+  g.connect(out);
+  return start + dur + 0.05;
+}
+
+/**
+ * Sound several notes together for `dur` seconds. MIDI numbers may be
+ * fractional (60.18 is 18 cents above middle C), which is how an out-of-tune
+ * note is made. Resolves when the chord has finished.
+ */
+export function playChord(midis: number[], dur = 2.4, opts: PlayOptions = {}): Promise<void> {
+  const { ctx: c, out } = audio();
+  const start = c.currentTime + 0.06;
+  // Keep the total loudness steady however many notes there are.
+  const vel = (opts.vel ?? 0.5) / Math.sqrt(midis.length);
+  let end = start;
+  for (const m of midis) end = Math.max(end, padNote(c, out, m, start, dur, vel));
+  if (opts.muteMic !== false) suppressMicUntil(end);
+  return new Promise((resolve) => setTimeout(resolve, (end - c.currentTime) * 1000));
+}
+
 /** A slow pitch slide, for demoing glides and sirens. */
 export function playGlide(fromMidi: number, toMidi: number, dur: number): Promise<void> {
   const { ctx: c, out } = audio();
