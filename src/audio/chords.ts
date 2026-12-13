@@ -160,22 +160,55 @@ export function centsAt(cents: number, elapsed: number): number {
   return cents * (1 - done) + 0; // + 0 turns -0 into 0
 }
 
-// ---- How the notes are played: one after another, low to high ----
+// ---- How the notes are played ----
+//
+// Easy and Medium: the whole chord together first (the notes beat against each
+// other, which helps), then each note on its own, low to high. Hard and above:
+// the notes on their own only, so the ear has to judge each pitch by itself.
 
-/** Each note sounds for this long, then a breath of silence before the next. */
+/** Each single note sounds for this long, then a breath of silence before the next. */
 export const NOTE_SEC = 1.1;
 export const NOTE_GAP = 0.12;
+/** The chord played together. */
+export const CHORD_SEC = 2.0;
+/** Silence between the chord and the first single note. */
+export const CHORD_PAUSE = 0.5;
 
-/** Seconds from the start to when each note begins. */
-export const noteStarts = (count: number): number[] => Array.from({ length: count }, (_, i) => i * (NOTE_SEC + NOTE_GAP));
+/** Easy (50, 35 cents) and Medium (25, 18 cents) levels play the chord together first. */
+export const playsTogether = (level: number): boolean => level <= 3;
 
-/** How long the whole run of notes lasts. */
-export const sequenceLength = (count: number): number => count * NOTE_SEC + (count - 1) * NOTE_GAP;
+export interface Segment {
+  /** Seconds after the start. */
+  start: number;
+  dur: number;
+  /** Which notes (indices into the chord, low to high) sound during this segment. */
+  notes: number[];
+}
 
-/** Which note is sounding `elapsed` seconds in (null in the gaps and outside the run). Drives which wave lights up. */
-export function activeAt(count: number, elapsed: number): number | null {
-  if (elapsed < 0) return null;
-  const i = Math.floor(elapsed / (NOTE_SEC + NOTE_GAP));
-  if (i >= count) return null;
-  return elapsed - i * (NOTE_SEC + NOTE_GAP) <= NOTE_SEC ? i : null;
+export interface PlaybackPlan {
+  segments: Segment[];
+  /** Seconds until the last sound has finished. */
+  length: number;
+}
+
+/** What plays when, for a chord of `count` notes. */
+export function playbackPlan(count: number, together: boolean): PlaybackPlan {
+  const segments: Segment[] = [];
+  let at = 0;
+  if (together) {
+    segments.push({ start: 0, dur: CHORD_SEC, notes: Array.from({ length: count }, (_, i) => i) });
+    at = CHORD_SEC + CHORD_PAUSE;
+  }
+  for (let i = 0; i < count; i++) {
+    segments.push({ start: at, dur: NOTE_SEC, notes: [i] });
+    at += NOTE_SEC + NOTE_GAP;
+  }
+  const last = segments[segments.length - 1];
+  return { segments, length: last.start + last.dur };
+}
+
+/** Which notes are sounding `elapsed` seconds in (empty in the gaps and outside the run). Drives which waves light up: timing only. */
+export function activeAt(plan: PlaybackPlan, elapsed: number): number[] {
+  const seg = plan.segments.find((s) => elapsed >= s.start && elapsed <= s.start + s.dur);
+  return seg ? seg.notes : [];
 }

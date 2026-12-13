@@ -19,8 +19,8 @@ export interface ScopeNote {
 
 interface Props {
   notes: ScopeNote[];
-  /** Which note is sounding right now (from the audio clock), or null in the gaps. Timing only; says nothing about pitch. */
-  active: number | null;
+  /** Which notes are sounding right now (from the audio clock); empty in the gaps. Timing only; says nothing about pitch. */
+  active: number[];
   /** Set only once the singer has answered. `cents` is signed (negative = flat) and counts down to 0 as the note is tuned. Used for the label, never to draw the wave. */
   reveal: { index: number; cents: number } | null;
   picked: number | null;
@@ -83,7 +83,7 @@ export function ChordScope({ notes, active, reveal, picked, onPick, disabled = f
         const color = colors.colors[i % colors.colors.length];
         const cycles = 3 * (midiToFreq(n.midi) / base);
         // The lane of the note that is sounding swells; the others rest. (Timing only: it never depends on which note is out of tune.)
-        const on = now === i;
+        const on = now.includes(i);
         levels[i] = (levels[i] ?? 0.14) + ((on ? 1 : rv ? 0.3 : 0.14) - (levels[i] ?? 0.14)) * 0.14;
         const amp = lane * 0.3 * (0.35 + 0.65 * levels[i]) * (on && !reduce ? 0.85 + 0.15 * Math.sin(t * 5 + i * 1.7) : 1);
         // Same wave for every lane; only the answer, once given, dims the wrong lanes.

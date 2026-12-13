@@ -71,6 +71,16 @@ async function waitForText(page, re, ms = 30000) {
   }
   throw new Error(`Never saw ${re} within ${ms / 1000}s. Page said:\n${text.slice(0, 500)}`);
 }
+/** Groups the oscillators by when they start: the distinct start times, how many oscillators start at each, and the lowest pitch at each. */
+function startsOf(osc) {
+  const key = (o) => o.when.toFixed(3);
+  const starts = [...new Set(osc.map(key))].sort((a, b) => Number(a) - Number(b));
+  return {
+    starts: starts.map(Number),
+    counts: starts.map((k) => osc.filter((o) => key(o) === k).length),
+    lowest: starts.map((k) => Math.min(...osc.filter((o) => key(o) === k).map((o) => o.hz))),
+  };
+}
 const letsGo = (page) => page.getByRole('button', { name: /let.s do it/i }).first().click({ timeout: 10000 });
 
 console.log('Belto smoke tests');
@@ -197,13 +207,15 @@ await test('sour note: ten rounds of finding the out-of-tune note, then a result
     assert.equal(await page.locator('.scope__cents').count(), 0, 'no cents label before answering');
     const levelCents = round === 1 ? Number(/(\d+) cents off/.exec(await body(page))?.[1]) : 0;
     if (round === 1) {
-      // The notes play ONE AFTER ANOTHER, low to high: three separate start times, each after the last, rising in pitch.
+      // Easy: the whole chord together first (all three notes start at the same instant), then one by one, low to high.
       const listened = await page.evaluate(() => window.__osc.filter((o) => o.when !== undefined).map((o) => ({ when: o.when, hz: o.init ?? o.events[0]?.[1] })));
-      const groups = [...new Set(listened.map((o) => o.when.toFixed(3)))].map(Number).sort((a, b) => a - b);
-      assert.equal(groups.length, 3, `three notes, each starting separately (starts: ${groups.join(', ')})`);
-      assert.ok(groups[1] - groups[0] >= 1.1 && groups[2] - groups[1] >= 1.1, `each note waits for the one before (gaps ${groups[1] - groups[0]}, ${groups[2] - groups[1]})`);
-      const lowest = groups.map((w) => Math.min(...listened.filter((o) => o.when.toFixed(3) === w.toFixed(3)).map((o) => o.hz)));
-      assert.ok(lowest[0] < lowest[1] && lowest[1] < lowest[2], `low to high (${lowest.map(Math.round).join(', ')} Hz)`);
+      const plan = startsOf(listened);
+      assert.equal(plan.starts.length, 4, `Easy: the chord, then three single notes (starts: ${plan.starts.join(', ')})`);
+      assert.deepEqual(plan.counts, [12, 4, 4, 4], 'the first sound is all 3 notes (12 partials); then one note (4 partials) at a time');
+      assert.ok(plan.starts[1] - plan.starts[0] >= 2.0 + 0.4, 'a pause after the chord');
+      assert.ok(plan.starts[2] - plan.starts[1] >= 1.1 && plan.starts[3] - plan.starts[2] >= 1.1, 'each single note waits for the one before');
+      assert.ok(plan.lowest[1] < plan.lowest[2] && plan.lowest[2] < plan.lowest[3], `single notes go low to high (${plan.lowest.slice(1).map(Math.round).join(', ')} Hz)`);
+      assert.ok(Math.abs(plan.lowest[0] / plan.lowest[1] - 1) < 1e-3, 'the chord starts on the same lowest note');
       await page.evaluate(() => (window.__osc.length = 0)); // forget the first listen; keep what the answer plays
     }
     await page.locator('.scope__lane').nth(round % 3).click();
@@ -245,10 +257,10 @@ await test('sour note: ten rounds of finding the out-of-tune note, then a result
       // Then the real notes play: later oscillators, none moving, with the corrected note on its true pitch.
       const lastGlide = osc.map((o, i) => (o.events.some((e) => e[0] === 'ramp') ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
       const real = osc.slice(lastGlide + 1).filter((o) => !o.events.some((e) => e[0] === 'ramp'));
-      assert.ok(real.length >= 12, 'the real notes (3 notes x 4 partials) play after the glide');
-      const realStarts = [...new Set(real.map((o) => o.when.toFixed(3)))].map(Number).sort((a, b) => a - b);
-      assert.equal(realStarts.length, 3, 'the real notes also play one after another');
-      assert.ok(realStarts[1] - realStarts[0] >= 1.1 && realStarts[2] - realStarts[1] >= 1.1, 'each real note waits for the one before');
+      assert.ok(real.length >= 24, 'the real notes (the chord, then 3 single notes: 24 oscillators) play after the glide');
+      const again = startsOf(real.map((o) => ({ when: o.when, hz: o.init })));
+      assert.deepEqual(again.counts, [12, 4, 4, 4], 'the real notes play the same way: together first, then one by one');
+      assert.ok(again.starts[2] - again.starts[1] >= 1.1 && again.starts[3] - again.starts[2] >= 1.1, 'each real note waits for the one before');
       assert.ok(real.some((o) => Math.abs(o.init / trueHz - 1) < 1e-4), 'the real notes include the corrected note on its true pitch');
       // The other notes never move: constant pitch, no ramps.
       const steady = osc.filter((o) => !o.events.some((e) => e[0] === 'ramp'));
@@ -258,6 +270,37 @@ await test('sour note: ten rounds of finding the out-of-tune note, then a result
   }
   await waitForText(page, /Sharpest catch/, 8000);
   assert.match(await body(page), /of 10 caught/);
+  await browser.close();
+  assert.deepEqual(problems, []);
+});
+
+await test('sour note: hard levels play the notes one at a time only', async () => {
+  // An ear level of 7 starts a game on level 5 (Hard, 8 cents).
+  const { browser, page, problems, base } = await session('quiet', { extra: { tuneLevel: 7 } });
+  await page.addInitScript(() => {
+    window.__osc = [];
+    const original = AudioContext.prototype.createOscillator;
+    AudioContext.prototype.createOscillator = function () {
+      const o = original.call(this);
+      const rec = { init: null };
+      const d = Object.getOwnPropertyDescriptor(AudioParam.prototype, 'value');
+      Object.defineProperty(o.frequency, 'value', { get: () => d.get.call(o.frequency), set: (v) => ((rec.init = v), d.set.call(o.frequency, v)) });
+      const begin = o.start.bind(o);
+      o.start = (when) => ((rec.when = when), begin(when));
+      window.__osc.push(rec);
+      return o;
+    };
+  });
+  await page.goto(`${base}/practice/sour`);
+  await waitForText(page, /Your sharpest catch so far: 5 cents/, 8000);
+  await page.getByRole('button', { name: /^start$/i }).click();
+  await waitForText(page, /Hard . 8 cents off . major chord . one by one/, 8000);
+  assert.doesNotMatch(await body(page), /together, then one by one/);
+  await page.waitForFunction(() => window.__osc.length >= 12, null, { timeout: 8000 });
+  const plan = startsOf(await page.evaluate(() => window.__osc.map((o) => ({ when: o.when, hz: o.init }))));
+  assert.deepEqual(plan.counts, [4, 4, 4], 'three single notes, never all together');
+  assert.ok(plan.starts[1] - plan.starts[0] >= 1.1 && plan.starts[2] - plan.starts[1] >= 1.1, 'each waits for the one before');
+  assert.ok(plan.lowest[0] < plan.lowest[1] && plan.lowest[1] < plan.lowest[2], 'low to high');
   await browser.close();
   assert.deepEqual(problems, []);
 });

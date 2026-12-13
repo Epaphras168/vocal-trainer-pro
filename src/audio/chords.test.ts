@@ -6,16 +6,19 @@ import {
   CHORD_TYPES,
   describeOff,
   isUnlocked,
+  CHORD_PAUSE,
+  CHORD_SEC,
+  levelName,
   NOTE_GAP,
   NOTE_SEC,
-  noteStarts,
+  playbackPlan,
+  playsTogether,
   levelCents,
   makeRound,
   MAX_LEVEL,
   nextLevel,
   positionLabels,
   scoreSour,
-  sequenceLength,
   soundedMidis,
   SOUR_LEVELS,
   startingLevel,
@@ -189,21 +192,45 @@ describe('tuning the sour note into place', () => {
   });
 });
 
-describe('playing the notes one after another', () => {
-  it('starts each note after the one before has finished, in order', () => {
-    const starts = noteStarts(3);
-    expect(starts[0]).toBe(0);
-    for (let i = 1; i < starts.length; i++) expect(starts[i] - starts[i - 1]).toBeCloseTo(NOTE_SEC + NOTE_GAP, 9);
-    expect(sequenceLength(3)).toBeCloseTo(starts[2] + NOTE_SEC, 9);
-    expect(noteStarts(4)).toHaveLength(4);
+describe('how the notes are played', () => {
+  it('plays together first only on the Easy and Medium levels', () => {
+    for (let level = 0; level <= MAX_LEVEL; level++) {
+      const name = levelName(level);
+      expect(playsTogether(level), `level ${level} (${name})`).toBe(name === 'Easy' || name === 'Medium');
+    }
+    expect(playsTogether(0)).toBe(true);
+    expect(playsTogether(3)).toBe(true);
+    expect(playsTogether(4)).toBe(false);
+    expect(playsTogether(MAX_LEVEL)).toBe(false);
   });
-  it('says which note is sounding, and none in the gaps', () => {
-    expect(activeAt(3, -0.5)).toBeNull();
-    expect(activeAt(3, 0)).toBe(0);
-    expect(activeAt(3, NOTE_SEC - 0.01)).toBe(0);
-    expect(activeAt(3, NOTE_SEC + NOTE_GAP / 2)).toBeNull();
-    expect(activeAt(3, NOTE_SEC + NOTE_GAP + 0.01)).toBe(1);
-    expect(activeAt(3, sequenceLength(3) - 0.01)).toBe(2);
-    expect(activeAt(3, sequenceLength(3) + 0.5)).toBeNull();
+
+  it('on harder levels, plays each note on its own, in order, each after the last finished', () => {
+    const plan = playbackPlan(3, false);
+    expect(plan.segments.map((s) => s.notes)).toEqual([[0], [1], [2]]);
+    expect(plan.segments[0].start).toBe(0);
+    for (let i = 1; i < 3; i++) expect(plan.segments[i].start - plan.segments[i - 1].start).toBeCloseTo(NOTE_SEC + NOTE_GAP, 9);
+    expect(plan.length).toBeCloseTo(plan.segments[2].start + NOTE_SEC, 9);
+  });
+
+  it('on easier levels, plays the whole chord first, a pause, then the notes one by one', () => {
+    const plan = playbackPlan(3, true);
+    expect(plan.segments.map((s) => s.notes)).toEqual([[0, 1, 2], [0], [1], [2]]);
+    expect(plan.segments[0]).toMatchObject({ start: 0, dur: CHORD_SEC });
+    expect(plan.segments[1].start).toBeCloseTo(CHORD_SEC + CHORD_PAUSE, 9);
+    // nothing overlaps
+    for (let i = 1; i < plan.segments.length; i++) expect(plan.segments[i].start).toBeGreaterThanOrEqual(plan.segments[i - 1].start + plan.segments[i - 1].dur);
+    expect(playbackPlan(4, true).segments).toHaveLength(5);
+    expect(playbackPlan(4, false).segments).toHaveLength(4);
+  });
+
+  it('says which notes are sounding, and none in the gaps', () => {
+    const plan = playbackPlan(3, true);
+    expect(activeAt(plan, -0.5)).toEqual([]);
+    expect(activeAt(plan, 0.1)).toEqual([0, 1, 2]);
+    expect(activeAt(plan, CHORD_SEC + CHORD_PAUSE / 2)).toEqual([]);
+    expect(activeAt(plan, plan.segments[1].start + 0.1)).toEqual([0]);
+    expect(activeAt(plan, plan.segments[3].start + 0.1)).toEqual([2]);
+    expect(activeAt(plan, plan.length + 1)).toEqual([]);
+    expect(activeAt(playbackPlan(3, false), 0.1)).toEqual([0]);
   });
 });

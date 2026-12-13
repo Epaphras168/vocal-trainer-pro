@@ -10,12 +10,11 @@ import {
   levelCents,
   levelName,
   makeRound,
-  NOTE_GAP,
-  NOTE_SEC,
   nextLevel,
+  playbackPlan,
+  playsTogether,
   positionLabels,
   scoreSour,
-  sequenceLength,
   soundedMidis,
   SOUR_LEVELS,
   startingLevel,
@@ -23,10 +22,11 @@ import {
   TUNE_TAIL,
   tuneSlide,
   type ChordSet,
+  type PlaybackPlan,
   type SourResult,
   type SourRound,
 } from '../../audio/chords';
-import { audioNow, playNotes, playTuningIn, sfx, stopChords } from '../../audio/synth';
+import { audioNow, playPlan, playTuningIn, sfx, stopChords } from '../../audio/synth';
 import { ChordScope } from '../../components/ChordScope';
 import { Mascot, type Mood } from '../../components/Mascot';
 import { Results } from '../../components/Results';
@@ -35,7 +35,7 @@ import { DrillFrame } from './DrillFrame';
 import '../../exercises/QuizExercise.css';
 import './SourNote.css';
 
-// "Sour note": the notes of a chord play one after another and one is slightly out of tune. Tap the one
+// "Sour note": a chord plays and one of its notes is slightly out of tune. Easy and Medium play it together, then note by note; harder levels play the notes one at a time. Tap the one
 // that's off. It starts obvious (50 cents) and gets harder as you do well, down
 // to 3 cents. No microphone needed, headphones help.
 
@@ -89,10 +89,10 @@ export function SourNote() {
       {!playing ? (
         <div className="drill__setup">
           <p className="dim">
-            The notes of a chord play one after another, low to high, and one of them is a little out of tune. Tap the one that sounds off. It starts easy and gets harder as you do well, all the way down to 3 cents.
+            A chord plays and one of its notes is a little out of tune. Tap the one that sounds off. On the easy levels you hear the whole chord, then each note on its own, low to high. On the harder levels you only hear the notes one at a time. It gets harder as you do well, all the way down to 3 cents.
           </p>
           <p className="tip">
-            <Headphones size={20} /> Headphones help. Because the notes come one at a time, you judge each pitch on its own, so the small ones are very small. Cents are hundredths of a semitone.
+            <Headphones size={20} /> Headphones help. On the hard levels the notes come one at a time, so you judge each pitch on its own and the small ones are very small. Cents are hundredths of a semitone.
           </p>
           <div className="sour__ladder" aria-label="How far off the note is, by level">
             {SOUR_LEVELS.map((c, i) => (
@@ -154,7 +154,7 @@ function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel
   const [stage, setStage] = useState<Stage>('listen');
   const [fix, setFix] = useState<Fix>(null);
   // Which note is sounding right now, from the audio clock (for the picture only).
-  const [active, setActive] = useState<number | null>(null);
+  const [active, setActive] = useState<number[]>([]);
   // Cents still left to correct while the glide plays (drives the label only).
   const [liveCents, setLiveCents] = useState(0);
   const alive = useRef(true);
@@ -170,35 +170,40 @@ function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel
     };
   }, []);
 
-  /** Follows the audio clock and lights the wave of whichever note is sounding. */
-  const follow = useCallback((at: number, count: number, live: () => boolean) => {
-    const total = sequenceLength(count);
+  /** Follows the audio clock and lights the wave of every note that is sounding. */
+  const follow = useCallback((at: number, plan: PlaybackPlan, live: () => boolean) => {
     const tick = () => {
       if (!live()) return;
       const elapsed = audioNow() - at;
-      setActive(activeAt(count, elapsed));
-      if (elapsed < total) requestAnimationFrame(tick);
-      else setActive(null);
+      setActive((prev) => {
+        const now = activeAt(plan, elapsed);
+        return prev.length === now.length && prev.every((v, i) => v === now[i]) ? prev : now;
+      });
+      if (elapsed < plan.length) requestAnimationFrame(tick);
+      else setActive([]);
     };
     requestAnimationFrame(tick);
   }, []);
 
-  // The notes of the chord, one after another, low to high.
+  // Easy and Medium: the whole chord, then each note on its own. Harder levels: each note on its own.
+  const planFor = useCallback((r: SourRound) => playbackPlan(r.midis.length, playsTogether(r.level)), []);
+
   const sound = useCallback(
-    async (midis: number[]) => {
+    async (midis: number[], r: SourRound) => {
       const id = ++run.current;
       const live = () => alive.current && run.current === id;
+      const plan = planFor(r);
       stopChords();
       setSounding(true);
-      const { at, done } = playNotes(midis, { noteSec: NOTE_SEC, gapSec: NOTE_GAP });
-      follow(at, midis.length, live);
+      const { at, done } = playPlan(midis, plan);
+      follow(at, plan, live);
       await done;
       if (live()) {
         setSounding(false);
-        setActive(null);
+        setActive([]);
       }
     },
-    [follow],
+    [follow, planFor],
   );
 
   // The lesson in every answer: the sour note on its own slides into tune (the
@@ -211,7 +216,7 @@ function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel
       setSounding(true);
       setFix('sour');
       setLiveCents(r.cents);
-      setActive(r.off);
+      setActive([r.off]);
       const slide = tuneSlide(r.cents);
       const { at, done } = playTuningIn(r.midis[r.off], r.cents, { holdSec: TUNE_HOLD, slideSec: slide, tailSec: TUNE_TAIL });
       // Follow the audio clock so the number and the sound agree.
@@ -227,19 +232,20 @@ function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel
       await done;
       if (!live()) return;
       setLiveCents(0);
-      setActive(null);
+      setActive([]);
       await wait(300);
       if (!live()) return;
       setFix('real');
-      const real = playNotes(r.midis, { noteSec: NOTE_SEC, gapSec: NOTE_GAP });
-      follow(real.at, r.midis.length, live);
+      const plan = planFor(r);
+      const real = playPlan(r.midis, plan);
+      follow(real.at, plan, live);
       await real.done;
       if (!live()) return;
       setFix('done');
       setSounding(false);
-      setActive(null);
+      setActive([]);
     },
-    [follow],
+    [follow, planFor],
   );
 
   // Each new chord plays by itself once the round starts.
@@ -247,7 +253,7 @@ function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel
     setHeard(false);
     const t = setTimeout(() => {
       setHeard(true);
-      void sound(soundedMidis(round));
+      void sound(soundedMidis(round), round);
     }, 350);
     return () => clearTimeout(t);
   }, [round, sound]);
@@ -278,7 +284,7 @@ function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel
     run.current++;
     stopChords();
     setSounding(false);
-    setActive(null);
+    setActive([]);
     setFix(null);
     setIndex(index + 1);
     setPicked(null);
@@ -291,10 +297,10 @@ function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel
   const label = positionLabels(round.midis.length)[round.off].toLowerCase();
   const direction = round.cents > 0 ? 'down' : 'up';
   const headline = picked === null ? '' : correct ? `Yes! ${describeOff(round)}.` : `Not quite. ${describeOff(round)}.`;
-  const message = picked === null ? 'Listen to the notes in order. One is out of tune. Which one?' : headline;
+  const message = picked === null ? 'Listen. One note is out of tune. Which one?' : headline;
   const subline =
     picked === null
-      ? `${levelName(round.level)} · ${levelCents(round.level)} cents off · ${round.type.name} chord`
+      ? `${levelName(round.level)} · ${levelCents(round.level)} cents off · ${round.type.name} chord · ${playsTogether(round.level) ? 'together, then one by one' : 'one by one'}`
       : fix === 'real'
         ? 'Now the real notes, one by one. Remember how they sound.'
         : fix === 'done'
@@ -333,7 +339,7 @@ function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel
 
       <div className="sour__controls">
         {picked === null ? (
-          <button className="btn btn--gold" onClick={() => void sound(soundedMidis(round))} disabled={sounding || !heard}>
+          <button className="btn btn--gold" onClick={() => void sound(soundedMidis(round), round)} disabled={sounding || !heard}>
             <Volume2 size={18} /> {sounding ? 'Playing...' : 'Hear it again'}
           </button>
         ) : (
@@ -341,10 +347,10 @@ function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel
             <button className="btn btn--gold" onClick={() => void teach(round)} disabled={sounding}>
               <Wand2 size={18} /> {sounding ? 'Playing...' : 'Hear it tuned again'}
             </button>
-            <button className="btn" onClick={() => void sound(soundedMidis(round))} disabled={sounding}>
+            <button className="btn" onClick={() => void sound(soundedMidis(round), round)} disabled={sounding}>
               <Volume2 size={18} /> What you heard
             </button>
-            <button className="btn" onClick={() => void sound(round.midis)} disabled={sounding}>
+            <button className="btn" onClick={() => void sound(round.midis, round)} disabled={sounding}>
               <Volume2 size={18} /> In tune
             </button>
           </>

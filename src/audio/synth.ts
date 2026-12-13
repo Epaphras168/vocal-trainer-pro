@@ -1,3 +1,4 @@
+import type { PlaybackPlan } from './chords';
 import { midiToFreq } from './notes';
 import { pitchEngine } from './pitchEngine';
 
@@ -251,16 +252,19 @@ export function playChord(midis: number[], dur = 2.4, opts: PlayOptions = {}): P
 }
 
 /**
- * Play notes one after another, each sounding for `noteSec` with `gapSec` of
- * silence between. `at` is the AudioContext time the first note begins.
+ * Play a chord according to a plan from audio/chords.ts: whole chord together,
+ * single notes one after another, or both. `at` is the AudioContext time the
+ * plan begins, so a display can follow it.
  */
-export function playNotes(midis: number[], timing: { noteSec: number; gapSec: number }, opts: PlayOptions = {}): { at: number; done: Promise<void> } {
+export function playPlan(midis: number[], plan: PlaybackPlan, opts: PlayOptions = {}): { at: number; done: Promise<void> } {
   const { ctx: c, out } = audio();
   const start = c.currentTime + 0.06;
   let end = start;
-  midis.forEach((m, i) => {
-    end = Math.max(end, padNote(c, out, m, start + i * (timing.noteSec + timing.gapSec), timing.noteSec, opts.vel ?? 0.32));
-  });
+  for (const seg of plan.segments) {
+    // A lone note is louder than each note of a chord, so the loudness stays even.
+    const vel = (opts.vel ?? 0.5) / Math.sqrt(seg.notes.length) * (seg.notes.length === 1 ? 0.64 : 1);
+    for (const i of seg.notes) end = Math.max(end, padNote(c, out, midis[i], start + seg.start, seg.dur, vel));
+  }
   if (opts.muteMic !== false) suppressMicUntil(end);
   return { at: start, done: new Promise((resolve) => setTimeout(resolve, (end - c.currentTime) * 1000)) };
 }
