@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
-import { ArrowRight, AudioLines, Ear, Gamepad2, Mountain, Sunrise, Target } from 'lucide-react';
+import { ArrowRight, AudioLines, Ear, Gamepad2, Mountain, Sunrise, Target, Waves } from 'lucide-react';
 import { midiToName } from '../../audio/notes';
+import { levelCents } from '../../audio/chords';
 import { Mascot } from '../../components/Mascot';
 import { useGame } from '../../game/store';
 import { dayKey } from '../../game/dates';
@@ -53,6 +54,14 @@ export function PracticeHub() {
       title: 'Ear gym',
       blurb: 'Quick-fire listening: higher or lower, same or different, intervals.',
       stat: last('ear') ? `Last ${last('ear')!.accuracy}%` : 'No mic needed',
+    },
+    {
+      to: '/practice/sour',
+      icon: Waves,
+      tone: 'pink',
+      title: 'Sour note',
+      blurb: 'One note in the chord is out of tune. Catch it. Starts obvious, ends at 3 cents.',
+      stat: s.tuneLevel ? `Sharpest ${levelCents(s.tuneLevel - 1)}¢` : 'New',
     },
     {
       to: '/practice/free',

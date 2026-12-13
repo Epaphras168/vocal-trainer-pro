@@ -13,6 +13,7 @@ export interface BadgeContext {
   unitIds: string[];
   totalUnits: number;
   gameBest: number;
+  tuneLevel: number;
   friends: number;
   warmups: number;
 }
@@ -47,6 +48,8 @@ export const BADGES: Badge[] = [
   { id: 'unit-all', name: 'Graduate', blurb: 'Completed every unit on the path.', icon: 'Crown', color: 'gold', earned: (c) => c.unitsCompleted >= c.totalUnits },
   { id: 'xp-1000', name: 'Thousand club', blurb: 'Earned 1,000 XP.', icon: 'Trophy', color: 'gold', earned: (c) => c.xp >= 1000 },
   { id: 'game-5', name: 'Echo master', blurb: 'Reached level 5 in the pitch game.', icon: 'Gamepad2', color: 'pink', earned: (c) => c.gameBest >= 5 },
+  { id: 'tune-5', name: 'Sharp ears', blurb: 'Caught an out-of-tune note only 12 cents off.', icon: 'Zap', color: 'violet', earned: (c) => c.tuneLevel >= 5 },
+  { id: 'tune-8', name: 'Golden ears', blurb: 'Caught a sour note just 3 cents off.', icon: 'Crown', color: 'gold', earned: (c) => c.tuneLevel >= 8 },
   { id: 'warmup-5', name: 'Early bird', blurb: 'Did the daily warm-up five times.', icon: 'Sunrise', color: 'accent', earned: (c) => c.warmups >= 5 },
   { id: 'duet', name: 'Duet', blurb: 'Added your first friend.', icon: 'Users', color: 'teal', earned: (c) => c.friends >= 1 },
   { id: 'choir', name: 'Choir', blurb: 'Five friends singing with you.', icon: 'Crown', color: 'gold', earned: (c) => c.friends >= 5 },

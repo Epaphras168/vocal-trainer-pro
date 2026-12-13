@@ -77,6 +77,8 @@ export interface GameState {
   badges: Record<string, number>;
   questsClaimed: Record<DayKey, string[]>;
   gameBest: number;
+  /** Sour note game: 0 = nothing caught yet, else 1 + the hardest level answered right (see audio/chords.ts). */
+  tuneLevel: number;
   /** Accepted friends, kept in sync by the Friends screen (for badges). */
   friendCount: number;
 
@@ -108,6 +110,7 @@ interface Actions {
     sustain: number;
     lessonId?: string;
     gameLevel?: number;
+    tuneLevel?: number;
   }): Reward;
   openChest(unitId: string): number;
   claimQuest(questId: string, gems: number): void;
@@ -152,6 +155,7 @@ function initialState(): GameState {
     badges: {},
     questsClaimed: {},
     gameBest: 0,
+    tuneLevel: 0,
     friendCount: 0,
     theme: 'system',
     accent: 'ember',
@@ -202,6 +206,7 @@ function badgeContext(s: GameState): BadgeContext {
     unitIds: completedUnitIds(s.lessons),
     totalUnits: UNITS.length,
     gameBest: s.gameBest,
+    tuneLevel: s.tuneLevel ?? 0,
     friends: s.friendCount,
     warmups: s.activity.filter((a) => a.kind === 'warmup').length,
   };
@@ -299,6 +304,7 @@ export const useGame = create<GameState & Actions>()(
           lessons,
           activity: [...s.activity, entry].slice(-500),
           gameBest: Math.max(s.gameBest, a.gameLevel ?? 0),
+          tuneLevel: Math.max(s.tuneLevel ?? 0, a.tuneLevel ?? 0),
         };
         const earned = newBadges(next);
         const levelAfter = levelFromXp(next.xp).level;

@@ -25,6 +25,7 @@ Microphone access needs a secure context: `localhost` or an `https://` deploymen
 | **Path** | A winding game map of 15 units / 79 lessons with locked, current and completed stops plus a gem chest at the end of each unit. |
 | **Lesson player** | Teach cards with a demo pitched for your voice, then graded exercises: held notes, melodies, glides, breath work, ear-training quizzes, rhythm, loudness swells, harmony parts and free ad-libbing in a key. Every lesson ends on an easy, confidence-building step. |
 | **Practice** | Daily 2-minute warm-up, Pitch Accuracy Test (scale vs. metronome, Precision % and Sustain %), Echo pitch game (levels, three hearts), Vocal Range Test (compared with famous singers), Ear Gym, and the Pitch Playground. |
+| **Sour note** (Practice) | A chord plays and one note is out of tune; tap the one that's off. Three-note major chords at first, starting 50 cents off and shrinking to 3 as you do well (a staircase that finds your real threshold). Minor/sus chords unlock when you catch 18 cents, four-note chords at 8. The animated waves never hint at the answer (every note moves identically; only after you answer is the right one labelled), so it is purely ear training. No microphone needed. |
 | **Friends** | Sign in with email and password (Google optional), add friends by code or invite link, accept requests, and see each other's rank (this week or all time), level, streak, lessons, best accuracy and voice type. |
 | **Profile** | Streak calendar, XP chart, accuracy trend, range over time, badges, and settings (account, theme, sound, reset). |
 | **Shop** | Spend gems on streak freezes and accent colour themes. |
@@ -97,3 +98,12 @@ src/
 supabase/      database migration and SQL tests
   styles/      tokens + global styles
 ```
+
+## Running a beta
+
+- [docs/BETA_CHECKLIST.md](docs/BETA_CHECKLIST.md): the dashboard, device and people steps that only you can do, in order.
+- [docs/KNOWN_LIMITS.md](docs/KNOWN_LIMITS.md): what testers should know. Send it with the invite.
+- [docs/CURRICULUM.md](docs/CURRICULUM.md): the lessons, what the microphone can and can't judge, and the evidence behind each unit.
+- `npm test` (unit), `npm run test:db` (row level security, needs Postgres), `npm run build && npm run build:mock && npm run test:e2e` (real-browser smoke tests with a fake microphone, served with the production headers), `npm run test:contrast` (colour contrast in both themes). CI runs all of them.
+- Crash reporting (`VITE_SENTRY_DSN`) and the sign-up CAPTCHA (`VITE_TURNSTILE_SITE_KEY`) are optional and off by default; see `.env.example`.
+
