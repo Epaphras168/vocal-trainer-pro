@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  centsAt,
   CHORD_SETS,
   CHORD_TYPES,
   describeOff,
@@ -13,6 +14,8 @@ import {
   soundedMidis,
   SOUR_LEVELS,
   startingLevel,
+  TUNE_HOLD,
+  tuneSlide,
 } from './chords';
 
 function seeded(seed = 3) {
@@ -151,5 +154,32 @@ describe('scoring and unlocking', () => {
     expect(startingLevel(1)).toBe(0);
     expect(startingLevel(4)).toBe(2);
     expect(startingLevel(8)).toBe(6);
+  });
+});
+
+describe('tuning the sour note into place', () => {
+  it('holds the sour sound first, then moves steadily to zero without changing sign', () => {
+    for (const cents of [-50, -18, -3, 3, 25, 50]) {
+      expect(centsAt(cents, 0)).toBe(cents);
+      expect(centsAt(cents, TUNE_HOLD)).toBe(cents);
+      expect(centsAt(cents, TUNE_HOLD + tuneSlide(cents))).toBe(0);
+      expect(centsAt(cents, 99)).toBe(0);
+      let prev = Math.abs(cents);
+      for (let t = TUNE_HOLD; t <= TUNE_HOLD + tuneSlide(cents); t += 0.05) {
+        const now = Math.abs(centsAt(cents, t));
+        expect(now).toBeLessThanOrEqual(prev + 1e-9);
+        expect(Math.sign(centsAt(cents, t)) || Math.sign(cents)).toBe(Math.sign(cents));
+        prev = now;
+      }
+    }
+  });
+  it('is halfway through at the middle of the glide', () => {
+    expect(centsAt(40, TUNE_HOLD + tuneSlide(40) / 2)).toBeCloseTo(20, 9);
+    expect(centsAt(-40, TUNE_HOLD + tuneSlide(40) / 2)).toBeCloseTo(-20, 9);
+  });
+  it('takes longer for bigger errors, within sensible bounds', () => {
+    expect(tuneSlide(3)).toBeGreaterThanOrEqual(1.4);
+    expect(tuneSlide(3)).toBeLessThan(tuneSlide(50));
+    expect(tuneSlide(50)).toBeLessThanOrEqual(3.2);
   });
 });

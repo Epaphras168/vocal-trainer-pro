@@ -151,6 +151,24 @@ await test('a crash shows the friendly screen, not a blank page', async () => {
 
 await test('sour note: ten rounds of finding the out-of-tune note, then a result', async () => {
   const { browser, page, problems, base } = await session('quiet');
+  // Record every pitch the page's synthesizer is told to make, so the test can check the audio itself.
+  await page.addInitScript(() => {
+    const original = AudioContext.prototype.createOscillator;
+    window.__osc = [];
+    AudioContext.prototype.createOscillator = function () {
+      const o = original.call(this);
+      const p = o.frequency;
+      const rec = { init: null, events: [] };
+      const set = p.setValueAtTime.bind(p);
+      const ramp = p.exponentialRampToValueAtTime.bind(p);
+      p.setValueAtTime = (v, t) => (rec.events.push(['set', v, t]), set(v, t));
+      p.exponentialRampToValueAtTime = (v, t) => (rec.events.push(['ramp', v, t]), ramp(v, t));
+      const d = Object.getOwnPropertyDescriptor(AudioParam.prototype, 'value');
+      Object.defineProperty(p, 'value', { get: () => d.get.call(p), set: (v) => ((rec.init = v), d.set.call(p, v)) });
+      window.__osc.push(rec);
+      return o;
+    };
+  });
   await page.goto(`${base}/practice/sour`);
   await waitForText(page, /Major chords/, 8000);
   assert.match(await body(page), /Opens when you catch a note 18 cents off/, 'harder chords start locked');
@@ -161,10 +179,41 @@ await test('sour note: ten rounds of finding the out-of-tune note, then a result
     // Nothing on screen may point at the sour note before the answer: no marks, no cents label.
     assert.equal(await page.locator('.scope__lane[data-state]').count(), 0, 'no lane is marked before answering');
     assert.equal(await page.locator('.scope__cents').count(), 0, 'no cents label before answering');
+    const levelCents = round === 1 ? Number(/(\d+) cents off/.exec(await body(page))?.[1]) : 0;
+    if (round === 1) await page.evaluate(() => (window.__osc.length = 0)); // forget the first listen; keep what the answer plays
     await page.locator('.scope__lane').nth(round % 3).click();
     // The answer is explained, with the cents, and the sour note is marked.
     await waitForText(page, /(Yes!|Not quite\.) The (low|middle|high) note was \d+ cents (flat|sharp)/, 4000);
-    assert.equal(await page.locator('.scope__lane[data-state="off"]').count(), 1, 'exactly one lane is marked off');
+    assert.equal(await page.locator('.scope__lane[data-state="off"], .scope__lane[data-state="fixed"]').count(), 1, 'exactly one lane is marked');
+    if (round === 1) {
+      // The lesson: the sour note is tuned into place (the label counts down to "In tune"), then the real chord plays.
+      await waitForText(page, /Tuning the (low|middle|high) note (up|down)/, 5000);
+      await waitForText(page, /In tune/, 8000);
+      await waitForText(page, /Now the real chord/, 4000);
+      await waitForText(page, /That is how it should sound/, 6000);
+      assert.equal(await page.locator('.scope__lane[data-state="fixed"]').count(), 1, 'the corrected lane turns to "fixed"');
+
+      // The audio itself: one note's four partials start off-pitch and ramp to exactly the true pitch; nothing else moves.
+      const noteName = (await page.locator('.scope__lane[data-state="fixed"] .scope__tag em').innerText()).trim();
+      const names = { C: 0, 'C#': 1, D: 2, 'D#': 3, E: 4, F: 5, 'F#': 6, G: 7, 'G#': 8, A: 9, 'A#': 10, B: 11 };
+      const m = /^([A-G]#?)(\d)$/.exec(noteName);
+      const trueHz = 440 * 2 ** ((names[m[1]] + (Number(m[2]) + 1) * 12 - 69) / 12);
+      const osc = await page.evaluate(() => window.__osc);
+      const gliding = osc.filter((o) => o.events.some((e) => e[0] === 'ramp'));
+      assert.equal(gliding.length, 4, 'only the sour note (its 4 partials) is tuned');
+      const fundamental = gliding.reduce((a, b) => (a.events.find((e) => e[0] === 'ramp')[1] < b.events.find((e) => e[0] === 'ramp')[1] ? a : b));
+      const end = fundamental.events.find((e) => e[0] === 'ramp')[1];
+      const start = fundamental.events.find((e) => e[0] === 'set')[1];
+      assert.ok(Math.abs(end / trueHz - 1) < 1e-4, `glide ends on the true pitch (${end} vs ${trueHz})`);
+      const centsOff = 1200 * Math.log2(start / end);
+      assert.ok(Math.abs(Math.abs(centsOff) - levelCents) < 0.01, `glide starts ${levelCents} cents off (got ${centsOff.toFixed(3)})`);
+      // Sharp notes are brought down, flat ones up.
+      const sharp = /note was \d+ cents sharp/.test(await body(page));
+      assert.equal(centsOff > 0, sharp, `a ${sharp ? 'sharp' : 'flat'} note must start ${sharp ? 'above' : 'below'} the true pitch`);
+      // The other notes never move: constant pitch, no ramps.
+      const steady = osc.filter((o) => !o.events.some((e) => e[0] === 'ramp'));
+      assert.ok(steady.length >= 8, 'the other notes just sit still');
+    }
     await page.getByRole('button', { name: /^(next|see my result)/i }).click();
   }
   await waitForText(page, /Sharpest catch/, 8000);

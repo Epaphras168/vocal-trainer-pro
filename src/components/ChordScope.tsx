@@ -20,7 +20,7 @@ export interface ScopeNote {
 interface Props {
   notes: ScopeNote[];
   playing: boolean;
-  /** Set only once the singer has answered. `cents` is signed (negative = flat). Used for the label, never to draw the wave. */
+  /** Set only once the singer has answered. `cents` is signed (negative = flat) and counts down to 0 as the note is tuned. Used for the label, never to draw the wave. */
   reveal: { index: number; cents: number } | null;
   picked: number | null;
   onPick: (index: number) => void;
@@ -110,7 +110,8 @@ export function ChordScope({ notes, playing, reveal, picked, onPick, disabled = 
     <div ref={wrap} className="scope" role="group" aria-label="The chord. Tap the note that is out of tune.">
       <canvas ref={canvas} aria-hidden="true" />
       {notes.map((n, i) => {
-        const state = reveal ? (reveal.index === i ? 'off' : 'ok') : '';
+        const fixed = reveal?.index === i && Math.round(Math.abs(reveal.cents)) === 0;
+        const state = reveal ? (reveal.index === i ? (fixed ? 'fixed' : 'off') : 'ok') : '';
         const wrong = picked === i && reveal && reveal.index !== i;
         return (
           <button
@@ -131,7 +132,15 @@ export function ChordScope({ notes, playing, reveal, picked, onPick, disabled = 
             </span>
             {reveal?.index === i && (
               <span className="scope__cents num">
-                {Math.abs(reveal.cents)}¢ {reveal.cents > 0 ? 'sharp' : 'flat'}
+                {fixed ? (
+                  <>
+                    <Check size={14} /> In tune
+                  </>
+                ) : (
+                  <>
+                    {Math.round(Math.abs(reveal.cents))}¢ {reveal.cents > 0 ? 'sharp' : 'flat'}
+                  </>
+                )}
               </span>
             )}
           </button>

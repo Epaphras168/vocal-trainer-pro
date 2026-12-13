@@ -163,17 +163,47 @@ export function playDrone(midis: number[], dur: number, opts: PlayOptions = {}):
   );
 }
 
+// Chord notes currently sounding, so they can be cut off (replaying, or moving on).
+const sounding = new Set<{ gain: GainNode; oscs: OscillatorNode[] }>();
+
+/** Silence any chord that is playing, with a very short fade so it doesn't click. */
+export function stopChords(): void {
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  for (const n of sounding) {
+    n.gain.gain.cancelScheduledValues(now);
+    n.gain.gain.setTargetAtTime(0.0001, now, 0.02);
+    for (const o of n.oscs) {
+      try {
+        o.stop(now + 0.12);
+      } catch {
+        // already stopped
+      }
+    }
+  }
+  sounding.clear();
+}
+
+interface Glide {
+  /** Starts this many cents off (signed) and moves to in tune. */
+  fromCents: number;
+  holdSec: number;
+  slideSec: number;
+}
+
 // A steady, organ-like tone for chords. Unlike the piano it doesn't die away, and
 // it carries a few overtones, because the slow "wah-wah" beating between one
 // note's overtones and its neighbours' is exactly what gives a slightly
-// out-of-tune note away.
-function padNote(c: AudioContext, out: AudioNode, midi: number, start: number, dur: number, vel: number): number {
+// out-of-tune note away. With `glide`, the note starts off-pitch and slides in:
+// an exponential ramp in frequency is a straight line in cents.
+function padNote(c: AudioContext, out: AudioNode, midi: number, start: number, dur: number, vel: number, glide?: Glide): number {
   const f = midiToFreq(midi);
   const g = c.createGain();
   g.gain.setValueAtTime(0.0001, start);
   g.gain.exponentialRampToValueAtTime(vel, start + 0.04);
   g.gain.setValueAtTime(vel, start + Math.max(0.05, dur - 0.22));
   g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+  const oscs: OscillatorNode[] = [];
   for (const [mult, amp] of [
     [1, 1],
     [2, 0.38],
@@ -183,13 +213,24 @@ function padNote(c: AudioContext, out: AudioNode, midi: number, start: number, d
     const o = c.createOscillator();
     const og = c.createGain();
     o.type = 'sine';
-    o.frequency.value = f * mult;
+    if (glide) {
+      const from = f * mult * Math.pow(2, glide.fromCents / 1200);
+      o.frequency.setValueAtTime(from, start);
+      o.frequency.setValueAtTime(from, start + glide.holdSec);
+      o.frequency.exponentialRampToValueAtTime(f * mult, start + glide.holdSec + glide.slideSec);
+    } else {
+      o.frequency.value = f * mult;
+    }
     og.gain.value = amp;
     o.connect(og).connect(g);
     o.start(start);
     o.stop(start + dur + 0.05);
+    oscs.push(o);
   }
   g.connect(out);
+  const entry = { gain: g, oscs };
+  sounding.add(entry);
+  oscs[0].onended = () => sounding.delete(entry);
   return start + dur + 0.05;
 }
 
@@ -207,6 +248,30 @@ export function playChord(midis: number[], dur = 2.4, opts: PlayOptions = {}): P
   for (const m of midis) end = Math.max(end, padNote(c, out, m, start, dur, vel));
   if (opts.muteMic !== false) suppressMicUntil(end);
   return new Promise((resolve) => setTimeout(resolve, (end - c.currentTime) * 1000));
+}
+
+/**
+ * The chord with one note that starts out of tune and is slid, steadily, into
+ * place. The other notes never move. `at` is the AudioContext time the chord
+ * begins, so a display can follow the glide exactly.
+ */
+export function playTuningIn(
+  midis: number[],
+  off: number,
+  fromCents: number,
+  timing: { holdSec: number; slideSec: number; tailSec: number },
+): { at: number; done: Promise<void> } {
+  const { ctx: c, out } = audio();
+  const start = c.currentTime + 0.06;
+  const dur = timing.holdSec + timing.slideSec + timing.tailSec;
+  const vel = 0.5 / Math.sqrt(midis.length);
+  let end = start;
+  midis.forEach((m, i) => {
+    const glide = i === off ? { fromCents, holdSec: timing.holdSec, slideSec: timing.slideSec } : undefined;
+    end = Math.max(end, padNote(c, out, m, start, dur, vel, glide));
+  });
+  suppressMicUntil(end);
+  return { at: start, done: new Promise((resolve) => setTimeout(resolve, (end - c.currentTime) * 1000)) };
 }
 
 /** A slow pitch slide, for demoing glides and sirens. */

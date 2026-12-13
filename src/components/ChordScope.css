@@ -91,3 +91,22 @@
 :root[data-theme='light'] .scope__cents {
   color: #fff;
 }
+
+.scope__cents {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.scope__lane[data-state='fixed'] {
+  background: color-mix(in srgb, var(--teal) 14%, transparent);
+}
+
+.scope__lane[data-state='fixed'] .scope__tag {
+  border-color: var(--teal);
+}
+
+.scope__lane[data-state='fixed'] .scope__cents {
+  background: var(--teal);
+  color: #03231d;
+}

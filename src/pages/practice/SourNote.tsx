@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Headphones, Lock, Play, RotateCcw, Volume2 } from 'lucide-react';
+import { ArrowRight, Headphones, Lock, Play, RotateCcw, Volume2, Wand2 } from 'lucide-react';
 import {
+  centsAt,
   CHORD_SETS,
   describeOff,
   isUnlocked,
@@ -14,11 +15,14 @@ import {
   soundedMidis,
   SOUR_LEVELS,
   startingLevel,
+  TUNE_HOLD,
+  TUNE_TAIL,
+  tuneSlide,
   type ChordSet,
   type SourResult,
   type SourRound,
 } from '../../audio/chords';
-import { playChord, sfx } from '../../audio/synth';
+import { audioNow, playChord, playTuningIn, sfx, stopChords } from '../../audio/synth';
 import { ChordScope } from '../../components/ChordScope';
 import { Mascot, type Mood } from '../../components/Mascot';
 import { Results } from '../../components/Results';
@@ -129,6 +133,10 @@ export function SourNote() {
 }
 
 type Stage = 'listen' | 'answered';
+/** What the answered screen is doing: the sour chord, the glide into tune, then the real chord. */
+type Fix = 'sour' | 'tuning' | 'real' | 'done' | null;
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel: number; onDone: (r: SourResult[]) => void }) {
   const [index, setIndex] = useState(0);
@@ -140,19 +148,61 @@ function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel
   const [heard, setHeard] = useState(false);
   const [sounding, setSounding] = useState(false);
   const [stage, setStage] = useState<Stage>('listen');
+  const [fix, setFix] = useState<Fix>(null);
+  // Cents still left to correct while the glide plays (drives the label only).
+  const [liveCents, setLiveCents] = useState(0);
   const alive = useRef(true);
+  // Changes whenever playback is cancelled, so a stale correction stops talking to the screen.
+  const run = useRef(0);
 
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
+      run.current++;
+      stopChords();
     };
   }, []);
 
   const sound = useCallback(async (midis: number[]) => {
+    const id = ++run.current;
+    stopChords();
     setSounding(true);
     await playChord(midis);
-    if (alive.current) setSounding(false);
+    if (alive.current && run.current === id) setSounding(false);
+  }, []);
+
+  // The lesson in every answer: hear the sour chord, then the sour note slides
+  // into tune (the label counts down with it), then the real chord plays.
+  const teach = useCallback(async (r: SourRound) => {
+    const id = ++run.current;
+    const live = () => alive.current && run.current === id;
+    stopChords();
+    setSounding(true);
+    setFix('sour');
+    setLiveCents(r.cents);
+    const slide = tuneSlide(r.cents);
+    const { at, done } = playTuningIn(r.midis, r.off, r.cents, { holdSec: TUNE_HOLD, slideSec: slide, tailSec: TUNE_TAIL });
+    // Follow the audio clock so the number and the sound agree.
+    const tick = () => {
+      if (!live()) return;
+      const elapsed = audioNow() - at;
+      if (elapsed >= TUNE_HOLD) setFix('tuning');
+      setLiveCents(centsAt(r.cents, Math.max(0, elapsed)));
+      if (elapsed < TUNE_HOLD + slide) requestAnimationFrame(tick);
+      else setLiveCents(0);
+    };
+    requestAnimationFrame(tick);
+    await done;
+    if (!live()) return;
+    setLiveCents(0);
+    await wait(250);
+    if (!live()) return;
+    setFix('real');
+    await playChord(r.midis, 1.9);
+    if (!live()) return;
+    setFix('done');
+    setSounding(false);
   }, []);
 
   // Each new chord plays by itself once the round starts.
@@ -175,6 +225,7 @@ function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel
     const correct = i === round.off;
     setPicked(i);
     setStage('answered');
+    void teach(round);
     setResults((r) => [...r, { level: round.level, correct }]);
     sfx(correct ? 'hit' : 'soft');
     const next = nextLevel(level, streak, correct);
@@ -187,6 +238,10 @@ function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel
       onDone(results);
       return;
     }
+    run.current++;
+    stopChords();
+    setSounding(false);
+    setFix(null);
     setIndex(index + 1);
     setPicked(null);
     setStage('listen');
@@ -195,12 +250,20 @@ function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel
 
   const correct = picked !== null && picked === round.off;
   const mood: Mood = picked === null ? (sounding ? 'listen' : 'idle') : correct ? 'cheer' : 'encourage';
-  const message =
+  const label = positionLabels(round.midis.length)[round.off].toLowerCase();
+  const direction = round.cents > 0 ? 'down' : 'up';
+  const headline = picked === null ? '' : correct ? `Yes! ${describeOff(round)}.` : `Not quite. ${describeOff(round)}.`;
+  const message = picked === null ? 'Listen. One note is out of tune. Which one?' : headline;
+  const subline =
     picked === null
-      ? 'Listen. One note is out of tune. Which one?'
-      : correct
-        ? `Yes! ${describeOff(round)}.`
-        : `Not quite. ${describeOff(round)}.`;
+      ? `${levelName(round.level)} · ${levelCents(round.level)} cents off · ${round.type.name} chord`
+      : fix === 'real'
+        ? 'Now the real chord. Remember how that sounds.'
+        : fix === 'done'
+          ? 'That is how it should sound.'
+          : fix === 'tuning'
+            ? `Tuning the ${label} note ${direction}...`
+            : `Listen as the ${label} note is tuned ${direction}.`;
 
   return (
     <div className="sour">
@@ -215,8 +278,8 @@ function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel
           <p className="sour__msg" aria-live="polite">
             {message}
           </p>
-          <p className="mute sour__level">
-            {levelName(round.level)} · {levelCents(round.level)} cents off · {round.type.name} chord
+          <p className="mute sour__level" aria-live="polite">
+            {subline}
           </p>
         </div>
       </div>
@@ -224,20 +287,29 @@ function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel
       <ChordScope
         notes={notes}
         playing={sounding}
-        reveal={stage === 'answered' ? { index: round.off, cents: round.cents } : null}
+        reveal={stage === 'answered' ? { index: round.off, cents: fix === 'done' || fix === 'real' ? 0 : liveCents } : null}
         picked={picked}
         onPick={pick}
         disabled={!heard}
       />
 
       <div className="sour__controls">
-        <button className="btn btn--gold" onClick={() => void sound(soundedMidis(round))} disabled={sounding || !heard}>
-          <Volume2 size={18} /> {sounding ? 'Playing...' : picked === null ? 'Hear it again' : 'Hear what you heard'}
-        </button>
-        {picked !== null && (
-          <button className="btn" onClick={() => void sound(round.midis)} disabled={sounding}>
-            <Volume2 size={18} /> Hear it in tune
+        {picked === null ? (
+          <button className="btn btn--gold" onClick={() => void sound(soundedMidis(round))} disabled={sounding || !heard}>
+            <Volume2 size={18} /> {sounding ? 'Playing...' : 'Hear it again'}
           </button>
+        ) : (
+          <>
+            <button className="btn btn--gold" onClick={() => void teach(round)} disabled={sounding}>
+              <Wand2 size={18} /> {sounding ? 'Playing...' : 'Hear it tuned again'}
+            </button>
+            <button className="btn" onClick={() => void sound(soundedMidis(round))} disabled={sounding}>
+              <Volume2 size={18} /> What you heard
+            </button>
+            <button className="btn" onClick={() => void sound(round.midis)} disabled={sounding}>
+              <Volume2 size={18} /> In tune
+            </button>
+          </>
         )}
         {picked !== null && (
           <button className="btn btn--primary sour__next" onClick={advance} autoFocus>

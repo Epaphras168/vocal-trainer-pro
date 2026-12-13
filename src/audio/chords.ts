@@ -143,3 +143,19 @@ export function scoreSour(results: SourResult[]): SourScore {
 
 /** Where a new game starts: a notch easier than the best level reached, so it opens with a win. */
 export const startingLevel = (earLevel: number): number => Math.min(MAX_LEVEL, Math.max(0, earLevel - 2));
+
+// ---- The correction: after you answer, the sour note is tuned into place ----
+
+/** The sour chord is held this long before the sour note starts to move, so you hear it as it was. */
+export const TUNE_HOLD = 0.6;
+/** How long the glide into tune takes: longer for bigger errors, so every step is audible. */
+export const tuneSlide = (cents: number): number => Math.min(3.2, 1.4 + Math.abs(cents) / 25);
+/** Held in tune for this long after the glide, before the clean chord plays. */
+export const TUNE_TAIL = 0.7;
+
+/** How many cents are still left to correct `elapsed` seconds after the correction started (signed, same sign as `cents`). */
+export function centsAt(cents: number, elapsed: number): number {
+  const slide = tuneSlide(cents);
+  const done = Math.min(1, Math.max(0, (elapsed - TUNE_HOLD) / slide));
+  return cents * (1 - done) + 0; // + 0 turns -0 into 0
+}
