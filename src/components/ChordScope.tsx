@@ -4,9 +4,13 @@ import { midiToFreq, midiToName } from '../audio/notes';
 import './ChordScope.css';
 
 // The chord as animated waves, one lane per note, and each lane is also the
-// button you tap to say "that one's off". While the chord sounds the waves
-// swell and drift. After you answer, the sour note's wave is drawn against a
-// faint copy of how it should have been, so you can SEE it slip out of step.
+// button you tap to say "that one's off".
+//
+// THIS IS EAR TRAINING, SO THE PICTURE MUST NEVER HELP. Every lane is drawn
+// from the IN-TUNE note and moves exactly like the others: nothing wobbles,
+// drifts or colours differently for the sour note, before or after the answer.
+// After you answer, the right lane is only labelled (and the others dimmed).
+// The component is never given the detuned pitch, so it couldn't leak it.
 
 export interface ScopeNote {
   label: string;
@@ -16,7 +20,7 @@ export interface ScopeNote {
 interface Props {
   notes: ScopeNote[];
   playing: boolean;
-  /** Set once the singer has answered. `cents` is signed (negative = flat). */
+  /** Set only once the singer has answered. `cents` is signed (negative = flat). Used for the label, never to draw the wave. */
   reveal: { index: number; cents: number } | null;
   picked: number | null;
   onPick: (index: number) => void;
@@ -28,7 +32,7 @@ const LANE_COLORS = ['--accent', '--gold', '--teal', '--pink'];
 function read(el: HTMLElement) {
   const cs = getComputedStyle(el);
   const v = (n: string) => cs.getPropertyValue(n).trim();
-  return { colors: LANE_COLORS.map(v), miss: v('--miss'), dim: v('--text-mute'), bg: v('--roll-bg') };
+  return { colors: LANE_COLORS.map(v) };
 }
 
 export function ChordScope({ notes, playing, reveal, picked, onPick, disabled = false }: Props) {
@@ -79,35 +83,19 @@ export function ChordScope({ notes, playing, reveal, picked, onPick, disabled = 
         const color = colors.colors[i % colors.colors.length];
         const cycles = 3 * (midiToFreq(n.midi) / base);
         const amp = lane * 0.3 * (0.35 + 0.65 * level) * (on && !reduce ? 0.8 + 0.2 * Math.sin(t * 5 + i * 1.7) : 1);
-        const isOff = rv?.index === i;
-        // The slip is exaggerated so a 3-cent error is visible: a quarter turn at 50 cents.
-        const drift = isOff ? Math.sign(rv.cents) * Math.min(0.9, Math.sqrt(Math.abs(rv.cents) / 50)) * 0.5 : 0;
-
-        const wave = (extra: number, style: string, width: number, dash: number[] = []) => {
-          g.beginPath();
-          g.setLineDash(dash);
-          for (let x = 0; x <= w; x += 3) {
-            const u = x / w;
-            const phase = (cycles + extra) * u * Math.PI * 2 - t * 2.2;
-            const y = cy + Math.sin(phase) * amp;
-            if (x === 0) g.moveTo(x, y);
-            else g.lineTo(x, y);
-          }
-          g.strokeStyle = style;
-          g.lineWidth = width;
-          g.lineCap = 'round';
-          g.stroke();
-          g.setLineDash([]);
-        };
-
-        const dimmed = rv && !isOff;
-        g.globalAlpha = dimmed ? 0.35 : 1;
-        if (isOff) {
-          wave(0, colors.dim, 2.5, [6, 6]); // how it should have been
-          wave(drift, colors.miss, 5); // how it was
-        } else {
-          wave(0, color, 5);
+        // Same wave for every lane; only the answer, once given, dims the wrong lanes.
+        g.beginPath();
+        for (let x = 0; x <= w; x += 3) {
+          const phase = cycles * (x / w) * Math.PI * 2 - t * 2.2;
+          const y = cy + Math.sin(phase) * amp;
+          if (x === 0) g.moveTo(x, y);
+          else g.lineTo(x, y);
         }
+        g.strokeStyle = color;
+        g.lineWidth = 5;
+        g.lineCap = 'round';
+        g.globalAlpha = rv && rv.index !== i ? 0.35 : 1;
+        g.stroke();
         g.globalAlpha = 1;
       });
     };
@@ -130,7 +118,7 @@ export function ChordScope({ notes, playing, reveal, picked, onPick, disabled = 
             type="button"
             className="scope__lane"
             style={{ top: `${(i / notes.length) * 100}%`, height: `${100 / notes.length}%` }}
-            data-state={state}
+            data-state={state || undefined}
             data-picked={picked === i || undefined}
             data-wrong={wrong || undefined}
             disabled={disabled || picked !== null}

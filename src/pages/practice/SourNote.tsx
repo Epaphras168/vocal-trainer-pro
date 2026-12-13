@@ -166,6 +166,8 @@ function Game({ chordSet, startLevel, onDone }: { chordSet: ChordSet; startLevel
   }, [round, sound]);
 
   const labels = useMemo(() => positionLabels(round.midis.length), [round]);
+  // The picture only ever gets the IN-TUNE notes (round.midis), never soundedMidis(round):
+  // this is ear training, so nothing on screen may point at the sour note.
   const notes = useMemo(() => round.midis.map((midi, i) => ({ midi, label: labels[i] })), [round, labels]);
 
   const pick = (i: number) => {

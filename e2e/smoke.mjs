@@ -158,6 +158,9 @@ await test('sour note: ten rounds of finding the out-of-tune note, then a result
   for (let round = 1; round <= 10; round++) {
     await page.waitForFunction(() => document.querySelector('.scope__lane') && !document.querySelector('.scope__lane')?.hasAttribute('disabled'), null, { timeout: 8000 });
     assert.equal(await page.locator('.scope__lane').count(), 3, 'three notes in a major chord');
+    // Nothing on screen may point at the sour note before the answer: no marks, no cents label.
+    assert.equal(await page.locator('.scope__lane[data-state]').count(), 0, 'no lane is marked before answering');
+    assert.equal(await page.locator('.scope__cents').count(), 0, 'no cents label before answering');
     await page.locator('.scope__lane').nth(round % 3).click();
     // The answer is explained, with the cents, and the sour note is marked.
     await waitForText(page, /(Yes!|Not quite\.) The (low|middle|high) note was \d+ cents (flat|sharp)/, 4000);
