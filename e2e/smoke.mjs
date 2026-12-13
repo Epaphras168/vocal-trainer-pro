@@ -169,6 +169,20 @@ await test('sour note: ten rounds of finding the out-of-tune note, then a result
       return o;
     };
   });
+  // GitHub's runners are slower than a laptop. Slow this page down too, so timing-sensitive checks can't pass only on a fast machine.
+  await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  // Messages come and go in a couple of seconds, so record every one instead of trying to catch them while polling.
+  await page.addInitScript(() => {
+    window.__seen = [];
+    const note = (sel, tag) => {
+      const t = document.querySelector(sel)?.textContent?.trim();
+      if (t && window.__seen[window.__seen.length - 1]?.[1] !== t) window.__seen.push([tag, t]);
+    };
+    new MutationObserver(() => {
+      note('.sour__level', 'line');
+      note('.scope__cents', 'label');
+    }).observe(document, { childList: true, subtree: true, characterData: true });
+  });
   await page.goto(`${base}/practice/sour`);
   await waitForText(page, /Major chords/, 8000);
   assert.match(await body(page), /Opens when you catch a note 18 cents off/, 'harder chords start locked');
@@ -187,10 +201,17 @@ await test('sour note: ten rounds of finding the out-of-tune note, then a result
     assert.equal(await page.locator('.scope__lane[data-state="off"], .scope__lane[data-state="fixed"]').count(), 1, 'exactly one lane is marked');
     if (round === 1) {
       // The lesson: the sour note is tuned into place (the label counts down to "In tune"), then the real chord plays.
-      await waitForText(page, /Tuning the (low|middle|high) note (up|down)/, 5000);
-      await waitForText(page, /In tune/, 8000);
-      await waitForText(page, /Now the real chord/, 4000);
-      await waitForText(page, /That is how it should sound/, 6000);
+      // The last message stays on screen, so wait for that; the earlier ones are checked from the recording.
+      await waitForText(page, /That is how it should sound/, 25000);
+      const seen = await page.evaluate(() => window.__seen);
+      const lines = seen.filter((x) => x[0] === 'line').map((x) => x[1]);
+      const at = (re) => lines.findIndex((l) => re.test(l));
+      assert.ok(at(/Tuning the (low|middle|high) note (up|down)/) >= 0, `a "Tuning the ... note" message was shown (saw: ${lines.join(' | ')})`);
+      assert.ok(at(/Now the real chord/) > at(/Tuning the/), 'then "Now the real chord"');
+      assert.ok(at(/That is how it should sound/) > at(/Now the real chord/), 'then "That is how it should sound"');
+      const labels = seen.filter((x) => x[0] === 'label').map((x) => x[1]);
+      assert.ok(labels.some((l) => /In tune/.test(l)), `the label ended on "In tune" (saw: ${labels.join(' | ')})`);
+      assert.match(labels[0], /^\d+¢ (sharp|flat)$/, 'the label started with how far off it was');
       assert.equal(await page.locator('.scope__lane[data-state="fixed"]').count(), 1, 'the corrected lane turns to "fixed"');
 
       // The audio itself: one note's four partials start off-pitch and ramp to exactly the true pitch; nothing else moves.
@@ -210,6 +231,11 @@ await test('sour note: ten rounds of finding the out-of-tune note, then a result
       // Sharp notes are brought down, flat ones up.
       const sharp = /note was \d+ cents sharp/.test(await body(page));
       assert.equal(centsOff > 0, sharp, `a ${sharp ? 'sharp' : 'flat'} note must start ${sharp ? 'above' : 'below'} the true pitch`);
+      // Then the real chord plays: later notes, none moving, with the off note's note on its true pitch.
+      const lastGlide = osc.map((o, i) => (o.events.some((e) => e[0] === 'ramp') ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+      const real = osc.slice(lastGlide + 1).filter((o) => !o.events.some((e) => e[0] === 'ramp'));
+      assert.ok(real.length >= 12, 'the real chord (3 notes x 4 partials) plays after the glide');
+      assert.ok(real.some((o) => Math.abs(o.init / trueHz - 1) < 1e-4), 'the real chord has the corrected note on its true pitch');
       // The other notes never move: constant pitch, no ramps.
       const steady = osc.filter((o) => !o.events.some((e) => e[0] === 'ramp'));
       assert.ok(steady.length >= 8, 'the other notes just sit still');
